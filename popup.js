@@ -218,8 +218,8 @@ var i = {
     c = 1e3,
     l = null,
     retryCount = 0,
-    maxRetries = 2,
-    retryDelay = 8000; // 8 seconds delay for retry
+    maxRetries = 3,
+    retryDelay = 5000; // 5 seconds delay for retry
 async function d() {
     I(), setTimeout(function() {
         console.log("no response"), $("#waitHeader").is(":visible") && y(!0)
@@ -560,7 +560,7 @@ function T() {
                     // Handle potential fast-load false positive BEFORE generic error handling
                     if (e.errorId === "finished" && e.error && e.error.includes("Table not changed")) {
                         // Inform user and retry without stopping
-                        p(`Detected no change. Waiting ${retryDelay/1000}s and re-checking...`, "instructions");
+                        p(`No data change detected. Checking if next button still exists and retrying in ${retryDelay/1000}s...`, "instructions");
                         handleRetryLogic(e, function(retryData) {
                             processTableData(retryData, t, n);
                         });
@@ -632,43 +632,57 @@ function handleRetryLogic(_ignored, callback) {
         retryCount++;
         p(`Page may not have loaded completely. Retrying in ${retryDelay/1000}s... (Attempt ${retryCount}/${maxRetries})`, "instructions");
 
-        // Capture a baseline snapshot immediately
+        // First check if next button still exists before retrying
         chrome.tabs.sendMessage(i.id, {
-            action: "getTableData",
-            selector: s.tableSelector
-        }, function(baseline) {
-            const baselinePayload = (baseline && !baseline.error && Array.isArray(baseline.data)) ? baseline.data : [];
+            action: "markNextButton",
+            selector: s.nextSelector
+        }, function(nextButtonCheck) {
+            if (nextButtonCheck && nextButtonCheck.error) {
+                // Next button no longer exists - we've reached the end
+                retryCount = 0;
+                p("Next button no longer found. Reached the last page.", "instructions");
+                callback({ error: "No more next buttons: Finished crawling. Download CSV or Excel file", errorId: "finished" });
+                return;
+            }
 
-            setTimeout(() => {
-                chrome.tabs.sendMessage(i.id, {
-                    action: "getTableData",
-                    selector: s.tableSelector
-                }, function(afterWait) {
-                    if (afterWait && !afterWait.error && Array.isArray(afterWait.data)) {
-                        const same = JSON.stringify(baselinePayload) === JSON.stringify(afterWait.data);
-                        if (same) {
-                            if (retryCount < maxRetries) {
-                                // Try again (recursive) without spamming messages
-                                handleRetryLogic(null, callback);
+            // Next button still exists, check if data has changed
+            chrome.tabs.sendMessage(i.id, {
+                action: "getTableData",
+                selector: s.tableSelector
+            }, function(baseline) {
+                const baselinePayload = (baseline && !baseline.error && Array.isArray(baseline.data)) ? baseline.data : [];
+
+                setTimeout(() => {
+                    chrome.tabs.sendMessage(i.id, {
+                        action: "getTableData",
+                        selector: s.tableSelector
+                    }, function(afterWait) {
+                        if (afterWait && !afterWait.error && Array.isArray(afterWait.data)) {
+                            const same = JSON.stringify(baselinePayload) === JSON.stringify(afterWait.data);
+                            if (same) {
+                                if (retryCount < maxRetries) {
+                                    // Try again (recursive) without spamming messages
+                                    handleRetryLogic(null, callback);
+                                } else {
+                                    // Give up with a clear message
+                                    retryCount = 0;
+                                    p("No change detected after waiting. Stopping to avoid duplicates.", "instructions");
+                                    callback({ error: "Table not changed after retry", errorId: "finished" });
+                                }
                             } else {
-                                // Give up with a clear message
                                 retryCount = 0;
-                                p("No change detected after waiting. Stopping to avoid duplicates.", "instructions");
-                                callback({ error: "Table not changed after retry", errorId: "finished" });
+                                p("Page loaded successfully after retry. Continuing...", "instructions");
+                                callback(afterWait);
                             }
                         } else {
+                            // Still error after waiting; stop gracefully
                             retryCount = 0;
-                            p("Page loaded successfully after retry. Continuing...", "instructions");
-                            callback(afterWait);
+                            p("Page did not respond after waiting. Stopping.", "instructions");
+                            callback({ error: (afterWait && afterWait.error) || "No response after retry", errorId: (afterWait && afterWait.errorId) || "error" });
                         }
-                    } else {
-                        // Still error after waiting; stop gracefully
-                        retryCount = 0;
-                        p("Page did not respond after waiting. Stopping.", "instructions");
-                        callback({ error: (afterWait && afterWait.error) || "No response after retry", errorId: (afterWait && afterWait.errorId) || "error" });
-                    }
-                });
-            }, retryDelay);
+                    });
+                }, retryDelay);
+            });
         });
     } else {
         // Max retries reached
@@ -772,7 +786,7 @@ d(), $("#wrongTable").click(function() {
         action: "nextTable"
     }, x)
 }), $("#nextButton").click(function() {
-    p('Mark "Next" button or link', "instructions"), s.gettingNext = !0,
+    p('Click on the "Next" button or link to go to the next page. Avoid clicking "End", "Last", "Previous" or similar buttons.', "instructions"), s.gettingNext = !0,
         function e() {
             chrome.tabs.sendMessage(i.id, {
                 action: "getNextButton"
